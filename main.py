@@ -1,4 +1,4 @@
-import os, re, glob, threading, subprocess, json
+import os, re, glob, threading, subprocess, json, math
 import requests, yt_dlp, imageio_ffmpeg
 from flask import Flask, request
 
@@ -8,6 +8,7 @@ API = f"https://api.telegram.org/bot{TOKEN}"
 CHANNEL = "@quloqqa_yoqimli"
 ADMIN = 7211069659
 UA = {"User-Agent": "Mozilla/5.0"}
+FF = imageio_ffmpeg.get_ffmpeg_exe()
 links = {}
 users = set()
 count = {"n": 0}
@@ -83,6 +84,42 @@ def pick_video(d, quality):
     ok = [v for v in vids if v[0] <= quality]
     return (ok[-1] if ok else vids[0])[1]
 
+def duration(path):
+    r = subprocess.run([FF, "-i", path],
+        capture_output=True, text=True)
+    m = re.search(r"Duration: (\d+):(\d+):(\d+)", r.stderr)
+    if not m:
+        return 0
+    return int(m.group(1))*3600 + int(m.group(2))*60 + int(m.group(3))
+
+def send_parts(chat, path):
+    size = os.path.getsize(path)
+    dur = duration(path)
+    parts = math.ceil(size / (45*1024*1024))
+    if dur == 0 or parts < 2:
+        parts = 2
+        chunk = 300
+    else:
+        chunk = max(60, dur // parts)
+    send(chat, "Video katta ekan, bolaklarga bolib yuboraman...")
+    for f in glob.glob("/tmp/part*.mp4"):
+        os.remove(f)
+    subprocess.run([FF, "-y", "-i", path, "-c", "copy",
+        "-f", "segment", "-segment_time", str(chunk),
+        "-reset_timestamps", "1", "/tmp/part%03d.mp4"],
+        capture_output=True)
+    files = sorted(glob.glob("/tmp/part*.mp4"))
+    if not files:
+        send(chat, "Bolib bolmadi. 360p ni tanlab koring.")
+        return
+    for i, p in enumerate(files, 1):
+        with open(p, "rb") as f:
+            requests.post(f"{API}/sendVideo",
+                data={"chat_id": chat,
+                      "caption": f"{i}-qism / {len(files)}"},
+                files={"video": f})
+    count["n"] += 1
+
 def download(chat, url, kind, quality=1080):
     send(chat, "Yuklanmoqda, kuting...")
     for f in glob.glob("/tmp/media.*"):
@@ -117,7 +154,7 @@ def download(chat, url, kind, quality=1080):
         else:
             opts = {"outtmpl":"/tmp/media.%(ext)s","quiet":True,
                 "no_warnings":True,
-                "ffmpeg_location": imageio_ffmpeg.get_ffmpeg_exe(),
+                "ffmpeg_location": FF,
                 "http_headers": UA,
                 "merge_output_format":"mp4",
                 "format":f"bestvideo[height<={quality}]+bestaudio/best[height<={quality}]/best"}
@@ -127,92 +164,7 @@ def download(chat, url, kind, quality=1080):
             vids = [f for f in glob.glob("/tmp/media.*")
                 if not f.endswith(".mp3")]
             if vids:
-                subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), "-y",
+                subprocess.run([FF, "-y",
                     "-i",vids[0],"-vn","/tmp/media.mp3"],
                     capture_output=True)
-                os.remove(vids[0])
-        files = glob.glob("/tmp/media.*")
-        if not files:
-            raise Exception("Fayl topilmadi")
-        path = files[0]
-        if os.path.getsize(path) > 49*1024*1024:
-            send(chat, "Video juda katta. 360p ni tanlab koring.")
-            return
-        method = "sendAudio" if kind=="mp3" else "sendVideo"
-        field = "audio" if kind=="mp3" else "video"
-        with open(path, "rb") as f:
-            requests.post(f"{API}/{method}",
-                data={"chat_id": chat}, files={field: f})
-        count["n"] += 1
-    except Exception as e:
-        print("XATO:", e, flush=True)
-        send(chat, "Yuklab bolmadi. Havolani tekshirib qayta yuboring.")
-
-@app.route("/", methods=["GET"])
-def home():
-    return "Bot ishlayapti"
-
-@app.route("/webhook", methods=["POST"])
-def webhook():
-    u = request.get_json(force=True)
-    if "message" in u:
-        m = u["message"]
-        chat = m["chat"]["id"]
-        uid = m["from"]["id"]
-        text = m.get("text", "")
-        users.add(uid)
-        save_users()
-        if uid == ADMIN and text.startswith("/stat"):
-            send(chat, f"Foydalanuvchilar: {len(users)}\nYuklashlar: {count['n']}")
-        elif uid == ADMIN and text.startswith("/xabar "):
-            threading.Thread(target=broadcast,
-                args=(chat, text[7:])).start()
-        elif not subscribed(uid):
-            ask_sub(chat)
-        elif text.startswith("/start"):
-            send(chat, "Assalomu alaykum! Havola yuboring, video yuklab beraman.\n\nInstagram, TikTok, YouTube, Facebook, X, Pinterest, Reddit, VK")
-        elif "http" in text:
-            links[chat] = re.search(r"https?://\S+", text).group()
-            send(chat, "Qaysi biri kerak?", [[
-                {"text":"Video","callback_data":"video"},
-                {"text":"MP3 musiqa","callback_data":"mp3"},
-                {"text":"Rasm","callback_data":"photo"}]])
-        else:
-            send(chat, "Video havolasini yuboring")
-    if "callback_query" in u:
-        q = u["callback_query"]
-        chat = q["message"]["chat"]["id"]
-        data = q.get("data","")
-        users.add(q["from"]["id"])
-        save_users()
-        requests.post(f"{API}/answerCallbackQuery",
-            json={"callback_query_id": q["id"]})
-        if data == "check":
-            if subscribed(q["from"]["id"]):
-                send(chat, "Rahmat! Endi havola yuboring.")
-            else:
-                ask_sub(chat)
-        elif not subscribed(q["from"]["id"]):
-            ask_sub(chat)
-        elif data == "video":
-            send(chat, "Sifatni tanlang", [[
-                {"text":"360p","callback_data":"q360"},
-                {"text":"720p","callback_data":"q720"},
-                {"text":"1080p","callback_data":"q1080"}]])
-        else:
-            url = links.get(chat)
-            if not url:
-                send(chat, "Avval havola yuboring")
-            elif data.startswith("q"):
-                threading.Thread(target=download,
-                    args=(chat, url, "video", int(data[1:]))).start()
-            else:
-                threading.Thread(target=download,
-                    args=(chat, url, data)).start()
-    return "ok"
-
-if __name__ == "__main__":
-    base = os.environ.get("RENDER_EXTERNAL_URL")
-    if base:
-        requests.get(f"{API}/setWebhook", params={"url": base+"/webhook"})
-    app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 10000)))
+                os
