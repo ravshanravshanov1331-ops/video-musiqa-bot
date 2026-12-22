@@ -6,8 +6,6 @@ app = Flask(__name__)
 TOKEN = os.environ.get("BOT_TOKEN")
 API = f"https://api.telegram.org/bot{TOKEN}"
 CHANNEL = "@quloqqa_yoqimli"
-IG = "https://www.instagram.com"
-KK = "https://www.kkinstagram.com"
 UA = {"User-Agent": "Mozilla/5.0"}
 links = {}
 
@@ -44,7 +42,25 @@ def save_file(url, path):
             for chunk in r.iter_content(8192):
                 f.write(chunk)
 
-def download(chat, url, kind):
+def pick_video(d, quality):
+    vids = []
+    for m in d.get("media", []):
+        if m.get("type") == "video":
+            u = m.get("download_url") or m.get("url")
+            q = re.search(r"(\d{3,4})", str(m.get("quality","")))
+            if u:
+                vids.append((int(q.group(1)) if q else 720, u))
+    if d.get("video_hd_url"):
+        vids.append((1080, d["video_hd_url"]))
+    if d.get("video_url"):
+        vids.append((720, d["video_url"]))
+    if not vids:
+        return None
+    vids.sort()
+    ok = [v for v in vids if v[0] <= quality]
+    return (ok[-1] if ok else vids[0])[1]
+
+def download(chat, url, kind, quality=1080):
     send(chat, "⏳ Yuklanmoqda, kuting...")
     for f in glob.glob("/tmp/media.*"):
         os.remove(f)
@@ -65,19 +81,15 @@ def download(chat, url, kind):
                     requests.post(f"{API}/sendPhoto",
                         data={"chat_id": chat}, files={"photo": f})
             return
-        direct = d.get("video_hd_url") or d.get("video_url")
-        if not direct:
-            for m in d.get("media", []):
-                if m.get("type") == "video":
-                    direct = m.get("download_url") or m.get("url")
-                    break
+        direct = pick_video(d, quality)
         if direct:
             save_file(direct, "/tmp/media.mp4")
         else:
             opts = {"outtmpl":"/tmp/media.%(ext)s","quiet":True,
                 "no_warnings":True,
                 "ffmpeg_location": imageio_ffmpeg.get_ffmpeg_exe(),
-                "http_headers": UA, "format":"bestvideo+bestaudio/best"}
+                "http_headers": UA,
+                "format":f"bestvideo[height<={quality}]+bestaudio/best[height<={quality}]/best"}
             with yt_dlp.YoutubeDL(opts) as ydl:
                 ydl.download([url])
         if kind == "mp3" and os.path.exists("/tmp/media.mp4"):
@@ -90,7 +102,7 @@ def download(chat, url, kind):
             raise Exception("Fayl topilmadi")
         path = files[0]
         if os.path.getsize(path) > 49*1024*1024:
-            send(chat, "❌ Video juda katta.")
+            send(chat, "❌ Video juda katta. 360p ni tanlab koʻring.")
             return
         method = "sendAudio" if kind=="mp3" else "sendVideo"
         field = "audio" if kind=="mp3" else "video"
@@ -127,26 +139,22 @@ def webhook():
     if "callback_query" in u:
         q = u["callback_query"]
         chat = q["message"]["chat"]["id"]
+        data = q.get("data","")
         requests.post(f"{API}/answerCallbackQuery",
             json={"callback_query_id": q["id"]})
-        if q.get("data") == "check":
+        if data == "check":
             if subscribed(q["from"]["id"]):
                 send(chat, "✅ Rahmat! Endi havola yuboring.")
             else:
                 ask_sub(chat)
         elif not subscribed(q["from"]["id"]):
             ask_sub(chat)
+        elif data == "video":
+            send(chat, "Sifatni tanlang 👇", [[
+                {"text":"360p","callback_data":"q360"},
+                {"text":"720p","callback_data":"q720"},
+                {"text":"1080p","callback_data":"q1080"}]])
         else:
             url = links.get(chat)
-            if url:
-                threading.Thread(target=download,
-                    args=(chat, url, q.get("data"))).start()
-            else:
-                send(chat, "Avval havola yuboring 📎")
-    return "ok"
-
-if __name__ == "__main__":
-    base = os.environ.get("RENDER_EXTERNAL_URL")
-    if base:
-        requests.get(f"{API}/setWebhook", params={"url": base+"/webhook"})
-    app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 10000)))
+            if not url:
+                send(chat, "Avval havola yuboring 📎
