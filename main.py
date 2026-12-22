@@ -1,4 +1,4 @@
-import os, re, glob, threading, subprocess
+import os, re, glob, threading, subprocess, json
 import requests, yt_dlp, imageio_ffmpeg
 from flask import Flask, request
 
@@ -6,14 +6,27 @@ app = Flask(__name__)
 TOKEN = os.environ.get("BOT_TOKEN")
 API = f"https://api.telegram.org/bot{TOKEN}"
 CHANNEL = "@quloqqa_yoqimli"
+ADMIN = 9254490719
 UA = {"User-Agent": "Mozilla/5.0"}
 links = {}
+users = set()
+count = {"n": 0}
+try:
+    users = set(json.load(open("/tmp/users.json")))
+except Exception:
+    pass
+
+def save_users():
+    try:
+        json.dump(list(users), open("/tmp/users.json", "w"))
+    except Exception:
+        pass
 
 def send(chat, text, kb=None):
     d = {"chat_id": chat, "text": text}
     if kb:
         d["reply_markup"] = {"inline_keyboard": kb}
-    requests.post(f"{API}/sendMessage", json=d)
+    return requests.post(f"{API}/sendMessage", json=d)
 
 def subscribed(uid):
     try:
@@ -27,6 +40,16 @@ def ask_sub(chat):
     send(chat, "Botdan foydalanish uchun kanalimizga obuna boling", [
         [{"text":"Kanalga obuna bolish","url":"https://t.me/quloqqa_yoqimli"}],
         [{"text":"Obuna boldim","callback_data":"check"}]])
+
+def broadcast(chat, text):
+    ok = 0
+    for uid in list(users):
+        try:
+            if send(uid, text).json().get("ok"):
+                ok += 1
+        except Exception:
+            pass
+    send(chat, f"Xabar {ok} kishiga bordi")
 
 def insta_media(url):
     r = requests.get("https://api.interapi.dev/api/v1/instagram",
@@ -80,6 +103,7 @@ def download(chat, url, kind, quality=1080):
                 with open(path, "rb") as f:
                     requests.post(f"{API}/sendPhoto",
                         data={"chat_id": chat}, files={"photo": f})
+            count["n"] += 1
             return
         direct = pick_video(d, quality)
         if direct:
@@ -109,6 +133,7 @@ def download(chat, url, kind, quality=1080):
         with open(path, "rb") as f:
             requests.post(f"{API}/{method}",
                 data={"chat_id": chat}, files={field: f})
+        count["n"] += 1
     except Exception as e:
         print("XATO:", e, flush=True)
         send(chat, "Yuklab bolmadi. Havolani tekshirib qayta yuboring.")
@@ -123,8 +148,16 @@ def webhook():
     if "message" in u:
         m = u["message"]
         chat = m["chat"]["id"]
+        uid = m["from"]["id"]
         text = m.get("text", "")
-        if not subscribed(m["from"]["id"]):
+        users.add(uid)
+        save_users()
+        if uid == ADMIN and text.startswith("/stat"):
+            send(chat, f"Foydalanuvchilar: {len(users)}\nYuklashlar: {count['n']}")
+        elif uid == ADMIN and text.startswith("/xabar "):
+            threading.Thread(target=broadcast,
+                args=(chat, text[7:])).start()
+        elif not subscribed(uid):
             ask_sub(chat)
         elif text.startswith("/start"):
             send(chat, "Assalomu alaykum! Instagram video yoki rasm havolasini yuboring.")
@@ -140,6 +173,8 @@ def webhook():
         q = u["callback_query"]
         chat = q["message"]["chat"]["id"]
         data = q.get("data","")
+        users.add(q["from"]["id"])
+        save_users()
         requests.post(f"{API}/answerCallbackQuery",
             json={"callback_query_id": q["id"]})
         if data == "check":
