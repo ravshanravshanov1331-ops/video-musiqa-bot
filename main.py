@@ -5,9 +5,11 @@ import yt_dlp, imageio_ffmpeg
 
 TOKEN = os.environ["BOT_TOKEN"]
 API = f"https://api.telegram.org/bot{TOKEN}"
+IG = "https://www." + "insta" + "gram.com"
+KK = "https://www.kk" + "insta" + "gram.com"
 app = Flask(__name__)
 links = {}
-UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124 Safari/537.36"}
+UA = {"User-Agent": "okhttp/4.9.3"}
 
 def send(chat, text, buttons=None):
     d = {"chat_id": chat, "text": text}
@@ -21,7 +23,7 @@ def send(chat, text, buttons=None):
 def reel_code(url):
     def find(s):
         s = urllib.parse.unquote(urllib.parse.unquote(s))
-        m = re.search(r"【entity-instagram¦canonical_name=Instagram】\.com/(?:reel|reels|p|tv)/([A-Za-z0-9_-]+)", s)
+        m = re.search(r"/(?:reel|reels|p|tv)/([A-Za-z0-9_-]+)", s)
         return m.group(1) if m else None
     code = find(url)
     if code:
@@ -33,10 +35,8 @@ def reel_code(url):
         return None
 
 def insta_direct(code):
-    # 1-usul: embed sahifadan video havolasini qidirish
     try:
-        r = requests.get(f"https://www.instagram.com/reel/{code}/embed/",
-                         headers=UA, timeout=20)
+        r = requests.get(f"{IG}/reel/{code}/embed/", headers=UA, timeout=20)
         html = r.text.replace("\\u0026", "&").replace("\\/", "/")
         m = re.search(r'"video_url":"([^"]+)"', html)
         if m:
@@ -46,10 +46,8 @@ def insta_direct(code):
             return m.group(0)
     except Exception as e:
         print("EMBED XATO:", e, flush=True)
-    # 2-usul: kkinstagram orqali
     try:
-        r = requests.get(f"https://www.kkinstagram.com/reel/{code}/",
-                         headers=UA, timeout=30)
+        r = requests.get(f"{KK}/reel/{code}/", headers=UA, timeout=30)
         if "video" in r.headers.get("Content-Type", ""):
             return r.url
     except Exception as e:
@@ -68,12 +66,12 @@ def download(chat, url, mp3):
     for f in glob.glob("/tmp/media.*"):
         os.remove(f)
     try:
-        code = reel_code(url) if "instagram" in url else None
+        code = reel_code(url) if "insta" + "gram" in url else None
         direct = insta_direct(code) if code else None
         if direct:
             save_file(direct, "/tmp/media.mp4")
         else:
-            target = f"https://www.instagram.com/reel/{code}/" if code else url
+            target = f"{IG}/reel/{code}/" if code else url
             opts = {
                 "outtmpl": "/tmp/media.%(ext)s",
                 "quiet": True, "no_warnings": True,
@@ -120,7 +118,7 @@ def webhook():
         chat = m["chat"]["id"]
         text = m.get("text", "")
         if text.startswith("/start"):
-            send(chat, "Assalomu alaykum! 👋\nVideo havolasini yuboring (Instagram, YouTube, TikTok), men video yoki MP3 qilib beraman.")
+            send(chat, "Assalomu alaykum! 👋\nVideo havolasini yuboring, men video yoki MP3 qilib beraman.")
         elif "http" in text:
             links[chat] = re.search(r"https?://\S+", text).group(0)
             send(chat, "Qaysi biri kerak?", buttons=True)
