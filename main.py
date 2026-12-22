@@ -1,6 +1,7 @@
-import os, re, glob, threading, subprocess, json, math
+import os, re, glob, threading, subprocess, json, math, asyncio
 import requests, yt_dlp, imageio_ffmpeg
 from flask import Flask, request
+from shazamio import 【entity-Shazam¦canonical_name=Shazam】
 
 app = Flask(__name__)
 TOKEN = os.environ.get("BOT_TOKEN")
@@ -9,7 +10,15 @@ CHANNEL = "@quloqqa_yoqimli"
 ADMIN = 7211069659
 UA = {"User-Agent": "Mozilla/5.0"}
 FF = imageio_ffmpeg.get_ffmpeg_exe()
+try:
+    os.symlink(FF, "/tmp/ffmpeg")
+except Exception:
+    pass
+os.environ["PATH"] = "/tmp:" + os.environ.get("PATH", "")
 links = {}
+starts = {}
+songs = {}
+found = {}
 users = set()
 count = {"n": 0}
 try:
@@ -28,6 +37,13 @@ def send(chat, text, kb=None):
     if kb:
         d["reply_markup"] = {"inline_keyboard": kb}
     return requests.post(f"{API}/sendMessage", json=d)
+
+def delete(chat, mid):
+    try:
+        requests.post(f"{API}/deleteMessage",
+            json={"chat_id": chat, "message_id": mid})
+    except Exception:
+        pass
 
 def subscribed(uid):
     try:
@@ -96,11 +112,7 @@ def send_parts(chat, path):
     size = os.path.getsize(path)
     dur = duration(path)
     parts = math.ceil(size / (45*1024*1024))
-    if dur == 0 or parts < 2:
-        parts = 2
-        chunk = 300
-    else:
-        chunk = max(60, dur // parts)
+    chunk = 300 if dur == 0 or parts < 2 else max(60, dur // parts)
     send(chat, "Video katta ekan, bolaklarga bolib yuboraman...")
     for f in glob.glob("/tmp/part*.mp4"):
         os.remove(f)
@@ -120,51 +132,41 @@ def send_parts(chat, path):
                 files={"video": f})
     count["n"] += 1
 
-def download(chat, url, kind, quality=1080):
-    send(chat, "Yuklanmoqda, kuting...")
-    for f in glob.glob("/tmp/media.*"):
-        os.remove(f)
+def search_song(chat, name):
+    mid = None
     try:
-        d = insta_media(url) if "instagram" in url else {}
-        if kind == "photo":
-            photos = [m.get("download_url") or m.get("url")
-                for m in d.get("media", []) if m.get("type") == "photo"]
-            photos = [p for p in photos if p]
-            if not photos and d.get("thumbnail"):
-                photos = [d["thumbnail"]]
-            if not photos:
-                with yt_dlp.YoutubeDL({"quiet":True,
-                        "no_warnings":True}) as ydl:
-                    info = ydl.extract_info(url, download=False)
-                if info.get("thumbnail"):
-                    photos = [info["thumbnail"]]
-            if not photos:
-                raise Exception("Rasm topilmadi")
-            for i, p in enumerate(photos[:10]):
-                path = f"/tmp/media{i}.jpg"
-                save_file(p, path)
-                with open(path, "rb") as f:
-                    requests.post(f"{API}/sendPhoto",
-                        data={"chat_id": chat}, files={"photo": f})
-            count["n"] += 1
+        mid = send(chat, "Qidirilmoqda...").json()["result"]["message_id"]
+        opts = {"quiet":True, "no_warnings":True,
+            "extract_flat":True}
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            info = ydl.extract_info(f"ytsearch5:{name}",
+                download=False)
+        entries = [e for e in info.get("entries", []) if e]
+        if not entries:
+            send(chat, "Topilmadi. Boshqa nom yozib koring.")
             return
-        direct = pick_video(d, quality)
-        if direct:
-            save_file(direct, "/tmp/media.mp4")
-        else:
-            opts = {"outtmpl":"/tmp/media.%(ext)s","quiet":True,
-                "no_warnings":True,
-                "ffmpeg_location": FF,
-                "http_headers": UA,
-                "merge_output_format":"mp4",
-                "format":f"bestvideo[height<={quality}]+bestaudio/best[height<={quality}]/best"}
-            with yt_dlp.YoutubeDL(opts) as ydl:
-                ydl.download([url])
-        if kind == "mp3":
-            vids = [f for f in glob.glob("/tmp/media.*")
-                if not f.endswith(".mp3")]
-            if vids:
-                subprocess.run([FF, "-y",
-                    "-i",vids[0],"-vn","/tmp/media.mp3"],
-                    capture_output=True)
-                os
+        songs[chat] = [e["url"] for e in entries]
+        kb = [[{"text": (e.get("title") or "Qoshiq")[:45],
+                "callback_data": f"s{i}"}]
+              for i, e in enumerate(entries)]
+        send(chat, "Qaysi biri kerak?", kb)
+    except Exception as e:
+        print("XATO:", e, flush=True)
+        send(chat, "Qidirib bolmadi. Qayta yozib koring.")
+    finally:
+        if mid:
+            delete(chat, mid)
+
+def recognize(chat, file_id):
+    mid = None
+    try:
+        mid = send(chat, "Tinglayapman, qoshiqni qidiryapman...").json()["result"]["message_id"]
+        r = requests.get(f"{API}/getFile",
+            params={"file_id": file_id}).json()
+        path = r["result"]["file_path"]
+        save_file(f"https://api.telegram.org/file/bot{TOKEN}/{path}",
+            "/tmp/voice.bin")
+        subprocess.run([FF, "-y", "-i", "/tmp/voice.bin",
+            "-t", "15", "-vn", "/tmp/voice.mp3"],
+            capture_output=True)
+        out = asyncio.run(Shazam().recognize("/tmp/
