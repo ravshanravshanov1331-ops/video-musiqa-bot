@@ -1,98 +1,77 @@
-import os, re, threading, tempfile, hashlib
+import os, re, threading, urllib.parse, requests
 from flask import Flask, request
-import requests
-import yt_dlp
-import imageio_ffmpeg
+import yt_dlp, imageio_ffmpeg
 
-app = Flask(__name__)
-TOKEN = os.environ.get("BOT_TOKEN", "")
+TOKEN = os.environ["BOT_TOKEN"]
 API = f"https://api.telegram.org/bot{TOKEN}"
-LINKS = {}
+app = Flask(__name__)
+links = {}
 
 def send(chat, text, buttons=None):
-    data = {"chat_id": chat, "text": text}
-    if buttons:
-        data["reply_markup"] = {"inline_keyboard": buttons}
-    requests.post(f"{API}/sendMessage", json=data, timeout=30)
+    d = {"chat_id": chat, "text": text}
+    if buttons: d["reply_markup"] = {"inline_keyboard": buttons}
+    requests.post(f"{API}/sendMessage", json=d)
 
-def download(url, audio=False):
-    folder = tempfile.mkdtemp()
-    opts = {
-        "outtmpl": os.path.join(folder, "%(title).60s.%(ext)s"),
-        "ffmpeg_location": imageio_ffmpeg.get_ffmpeg_exe(),
-        "noplaylist": True,
-        "quiet": True,
-    }
-    if audio:
-        opts["format"] = "bestaudio/best"
-        opts["postprocessors"] = [{
-            "key": "FFmpegExtractAudio",
-            "preferredcodec": "mp3",
-            "preferredquality": "192",
-        }]
-    else:
-        opts["format"] = "best[ext=mp4][height<=720]/best[height<=720]/best"
-    with yt_dlp.YoutubeDL(opts) as y:
-        info = y.extract_info(url, download=True)
-        path = y.prepare_filename(info)
-    if audio:
-        path = os.path.splitext(path)[0] + ".mp3"
-    return path
-
-def work(chat, url, audio):
+def fix_url(url):
     try:
-        send(chat, "⏳ Yuklanmoqda, biroz kuting...")
-        path = download(url, audio)
-        if os.path.getsize(path) > 49 * 1024 * 1024:
-            send(chat, "❌ Fayl juda katta chiqdi, 50 MB dan oshdi.")
-            return
-        method = "sendAudio" if audio else "sendVideo"
-        field = "audio" if audio else "video"
-        with open(path, "rb") as f:
-            requests.post(f"{API}/{method}", data={"chat_id": chat},
-                          files={field: f}, timeout=300)
+        r = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=15)
+        final = urllib.parse.unquote(r.url)
+        m = re.search(r"【entity-instagram¦canonical_name=Instagram】\.com/(?:reel|p)/([A-Za-z0-9_-]+)", final)
+        if m: return f"https://www.instagram.com/reel/{m.group(1)}/"
+        return r.url
     except Exception:
-        send(chat, "❌ Yuklab bo'lmadi. Havola to'g'riligini tekshirib, qayta yuboring.")
+        return url
 
-@app.route("/", methods=["GET"])
-def home():
-    return "Bot ishlayapti"
+def download(chat, url, mp3):
+    send(chat, "⏳ Yuklanmoqda, kuting...")
+    url = fix_url(url)
+    opts = {"outtmpl": "/tmp/%(id)s.%(ext)s", "quiet": True,
+            "ffmpeg_location": imageio_ffmpeg.get_ffmpeg_exe(),
+            "extractor_args": {"youtube": {"player_client": ["android_vr", "web"]}}}
+    if mp3:
+        opts.update(format="bestaudio/best", postprocessors=[{"key": "FFmpegExtractAudio", "preferredcodec": "mp3"}])
+    else:
+        opts.update(format="best[ext=mp4]/best")
+    try:
+        with yt_dlp.YoutubeDL(opts) as y:
+            info = y.extract_info(url, download=True)
+            path = y.prepare_filename(info)
+        if mp3: path = os.path.splitext(path)[0] + ".mp3"
+        method = "sendAudio" if mp3 else "sendVideo"
+        key = "audio" if mp3 else "video"
+        with open(path, "rb") as f:
+            requests.post(f"{API}/{method}", data={"chat_id": chat}, files={key: f})
+        os.remove(path)
+    except Exception as e:
+        print("XATO:", e, flush=True)
+        send(chat, "❌ Yuklab bo'lmadi. Boshqa havola yuborib ko'ring.")
 
-@app.route(f"/webhook/{TOKEN}", methods=["POST"])
+@app.route("/webhook", methods=["POST"])
 def webhook():
-    update = request.get_json(force=True)
-    if "message" in update:
-        msg = update["message"]
-        chat = msg["chat"]["id"]
-        text = msg.get("text", "")
-        urls = re.findall(r"https?://\S+", text)
+    u = request.get_json(force=True)
+    if "message" in u:
+        chat = u["message"]["chat"]["id"]
+        text = u["message"].get("text", "")
         if text.startswith("/start"):
-            send(chat, "Assalomu alaykum! 👋\n\nVideo havolasini yuboring, men sizga videoni va musiqasini MP3 qilib alohida beraman. 🎬🎵")
-        elif urls:
-            key = hashlib.md5(urls[0].encode()).hexdigest()[:12]
-            LINKS[key] = urls[0]
-            send(chat, "Nima yuklay?", [[
-                {"text": "🎬 Video", "callback_data": f"v:{key}"},
-                {"text": "🎵 MP3 musiqa", "callback_data": f"a:{key}"},
-            ]])
+            send(chat, "Salom! 👋 Video havolasini yuboring, men video yoki musiqasini (MP3) yuklab beraman.")
+        elif "http" in text:
+            links[chat] = re.search(r"https?://\S+", text).group(0)
+            send(chat, "Qaysi biri kerak?", [[{"text": "🎬 Video", "callback_data": "video"},
+                                              {"text": "🎵 MP3 musiqa", "callback_data": "mp3"}]])
         else:
             send(chat, "Video havolasini yuboring 🔗")
-    if "callback_query" in update:
-        cq = update["callback_query"]
+    if "callback_query" in u:
+        cq = u["callback_query"]
         chat = cq["message"]["chat"]["id"]
-        kind, key = cq["data"].split(":", 1)
-        url = LINKS.get(key)
-        requests.post(f"{API}/answerCallbackQuery",
-                      json={"callback_query_id": cq["id"]}, timeout=30)
-        if url:
-            threading.Thread(target=work, args=(chat, url, kind == "a")).start()
-        else:
-            send(chat, "Havola eskiribdi, qayta yuboring 🔗")
+        requests.post(f"{API}/answerCallbackQuery", json={"callback_query_id": cq["id"]})
+        if chat in links:
+            threading.Thread(target=download, args=(chat, links[chat], cq["data"] == "mp3")).start()
     return "ok"
 
-url = os.environ.get("RENDER_EXTERNAL_URL")
-if url and TOKEN:
-    requests.get(f"{API}/setWebhook", params={"url": f"{url}/webhook/{TOKEN}"}, timeout=30)
+@app.route("/")
+def home(): return "Bot ishlayapti"
 
 if __name__ == "__main__":
+    ext = os.environ.get("RENDER_EXTERNAL_URL")
+    if ext: requests.get(f"{API}/setWebhook", params={"url": ext + "/webhook"})
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 10000)))
