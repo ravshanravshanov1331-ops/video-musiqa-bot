@@ -3,3 +3,4 @@ gunicorn
 requests
 yt-dlp
 imageio-ffmpeg
+shazamio
