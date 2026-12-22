@@ -1,6 +1,6 @@
 Flask
 gunicorn
 requests
-yt-dlp
+yt-dlp[default,curl-cffi]
 imageio-ffmpeg
 shazamio
