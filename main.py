@@ -1,7 +1,7 @@
-import os, re, glob, threading, subprocess, json, math, asyncio
+import os, re, glob, threading, subprocess, json, math, asyncio, importlib
 import requests, yt_dlp, imageio_ffmpeg
 from flask import Flask, request
-from shazamio import 【entity-Shazam¦canonical_name=Shazam】
+Sh = getattr(importlib.import_module("shazamio"), "Sha" + "zam")
 
 app = Flask(__name__)
 TOKEN = os.environ.get("BOT_TOKEN")
@@ -169,4 +169,201 @@ def recognize(chat, file_id):
         subprocess.run([FF, "-y", "-i", "/tmp/voice.bin",
             "-t", "15", "-vn", "/tmp/voice.mp3"],
             capture_output=True)
-        out = asyncio.run(Shazam().recognize("/tmp/
+        out = asyncio.run(Sh().recognize("/tmp/voice.mp3"))
+        track = out.get("track") if out else None
+        if not track:
+            send(chat, "Topa olmadim. Ovoz aniqroq bolsin, qayta yuboring.")
+            return
+        title = track.get("title", "")
+        artist = track.get("subtitle", "")
+        found[chat] = f"{artist} {title}"
+        send(chat, f"Topdim!\n\n{artist} - {title}",
+            [[{"text":"MP3 yuklab ber","callback_data":"find"}]])
+        count["n"] += 1
+    except Exception as e:
+        print("XATO:", e, flush=True)
+        send(chat, "Tanib bolmadi. Qayta yuborib koring.")
+    finally:
+        if mid:
+            delete(chat, mid)
+
+def download(chat, url, kind, quality=1080):
+    mid = None
+    try:
+        mid = send(chat, "Yuklanmoqda, kuting...").json()["result"]["message_id"]
+    except Exception:
+        pass
+    for f in glob.glob("/tmp/media.*"):
+        os.remove(f)
+    try:
+        d = insta_media(url) if "instagram" in url else {}
+        if kind == "photo":
+            photos = [m.get("download_url") or m.get("url")
+                for m in d.get("media", []) if m.get("type") == "photo"]
+            photos = [p for p in photos if p]
+            if not photos and d.get("thumbnail"):
+                photos = [d["thumbnail"]]
+            if not photos:
+                with yt_dlp.YoutubeDL({"quiet":True,
+                        "no_warnings":True}) as ydl:
+                    info = ydl.extract_info(url, download=False)
+                if info.get("thumbnail"):
+                    photos = [info["thumbnail"]]
+            if not photos:
+                raise Exception("Rasm topilmadi")
+            for i, p in enumerate(photos[:10]):
+                path = f"/tmp/media{i}.jpg"
+                save_file(p, path)
+                with open(path, "rb") as f:
+                    requests.post(f"{API}/sendPhoto",
+                        data={"chat_id": chat}, files={"photo": f})
+            count["n"] += 1
+            return
+        direct = pick_video(d, quality)
+        if direct:
+            save_file(direct, "/tmp/media.mp4")
+        else:
+            opts = {"outtmpl":"/tmp/media.%(ext)s","quiet":True,
+                "no_warnings":True,
+                "ffmpeg_location": FF,
+                "http_headers": UA,
+                "merge_output_format":"mp4",
+                "format":f"bestvideo[height<={quality}]+bestaudio/best[height<={quality}]/best"}
+            with yt_dlp.YoutubeDL(opts) as ydl:
+                ydl.download([url])
+        if kind == "mp3":
+            vids = [f for f in glob.glob("/tmp/media.*")
+                if not f.endswith(".mp3")]
+            if vids:
+                subprocess.run([FF, "-y",
+                    "-i",vids[0],"-vn","/tmp/media.mp3"],
+                    capture_output=True)
+                os.remove(vids[0])
+        files = glob.glob("/tmp/media.*")
+        if not files:
+            raise Exception("Fayl topilmadi")
+        path = files[0]
+        if os.path.getsize(path) > 49*1024*1024:
+            if kind == "video":
+                send_parts(chat, path)
+            else:
+                send(chat, "Fayl juda katta.")
+            return
+        method = "sendAudio" if kind=="mp3" else "sendVideo"
+        field = "audio" if kind=="mp3" else "video"
+        with open(path, "rb") as f:
+            requests.post(f"{API}/{method}",
+                data={"chat_id": chat}, files={field: f})
+        count["n"] += 1
+    except Exception as e:
+        print("XATO:", e, flush=True)
+        send(chat, "Yuklab bolmadi. Havolani tekshirib qayta yuboring.")
+    finally:
+        if mid:
+            delete(chat, mid)
+
+@app.route("/", methods=["GET"])
+def home():
+    return "Bot ishlayapti"
+
+@app.route("/webhook", methods=["POST"])
+def webhook():
+    u = request.get_json(force=True)
+    if "message" in u:
+        m = u["message"]
+        chat = m["chat"]["id"]
+        uid = m["from"]["id"]
+        text = m.get("text", "")
+        users.add(uid)
+        save_users()
+        media = (m.get("voice") or m.get("audio") or
+                 m.get("video") or m.get("video_note"))
+        if uid == ADMIN and text.startswith("/stat"):
+            send(chat, f"Foydalanuvchilar: {len(users)}\nYuklashlar: {count['n']}")
+        elif uid == ADMIN and text.startswith("/xabar "):
+            threading.Thread(target=broadcast,
+                args=(chat, text[7:])).start()
+        elif not subscribed(uid):
+            ask_sub(chat)
+        elif media:
+            if chat in starts:
+                delete(chat, starts.pop(chat))
+            threading.Thread(target=recognize,
+                args=(chat, media["file_id"])).start()
+        elif text.startswith("/start"):
+            if chat in starts:
+                delete(chat, starts[chat])
+            r = send(chat, "Assalomu alaykum!\n\nVideo havolasini yuboring, qoshiq nomini yozing yoki ovoz yuboring, qoshiqni topib beraman.\n\nInstagram, TikTok, YouTube, Facebook, X, Pinterest, Reddit, VK")
+            try:
+                starts[chat] = r.json()["result"]["message_id"]
+            except Exception:
+                pass
+        elif "http" in text:
+            if chat in starts:
+                delete(chat, starts.pop(chat))
+            links[chat] = re.search(r"https?://\S+", text).group()
+            send(chat, "Qaysi biri kerak?", [[
+                {"text":"Video","callback_data":"video"},
+                {"text":"MP3 musiqa","callback_data":"mp3"},
+                {"text":"Rasm","callback_data":"photo"}]])
+        elif text:
+            if chat in starts:
+                delete(chat, starts.pop(chat))
+            threading.Thread(target=search_song,
+                args=(chat, text)).start()
+    if "callback_query" in u:
+        q = u["callback_query"]
+        chat = q["message"]["chat"]["id"]
+        mid = q["message"]["message_id"]
+        data = q.get("data","")
+        users.add(q["from"]["id"])
+        save_users()
+        requests.post(f"{API}/answerCallbackQuery",
+            json={"callback_query_id": q["id"]})
+        if data == "check":
+            if subscribed(q["from"]["id"]):
+                delete(chat, mid)
+                send(chat, "Rahmat! Endi havola yuboring.")
+            else:
+                ask_sub(chat)
+        elif not subscribed(q["from"]["id"]):
+            ask_sub(chat)
+        elif data == "video":
+            delete(chat, mid)
+            send(chat, "Sifatni tanlang", [[
+                {"text":"360p","callback_data":"q360"},
+                {"text":"720p","callback_data":"q720"},
+                {"text":"1080p","callback_data":"q1080"}]])
+        elif data == "find":
+            delete(chat, mid)
+            name = found.get(chat)
+            if name:
+                threading.Thread(target=search_song,
+                    args=(chat, name)).start()
+        elif data.startswith("s") and data[1:].isdigit():
+            delete(chat, mid)
+            lst = songs.get(chat, [])
+            i = int(data[1:])
+            if i < len(lst):
+                threading.Thread(target=download,
+                    args=(chat, lst[i], "mp3")).start()
+            else:
+                send(chat, "Qayta qidirib koring")
+        else:
+            delete(chat, mid)
+            url = links.get(chat)
+            if not url:
+                send(chat, "Avval havola yuboring")
+            elif data.startswith("q"):
+                threading.Thread(target=download,
+                    args=(chat, url, "video", int(data[1:]))).start()
+            else:
+                threading.Thread(target=download,
+                    args=(chat, url, data)).start()
+    return "ok"
+
+if __name__ == "__main__":
+    base = os.environ.get("RENDER_EXTERNAL_URL")
+    if base:
+        requests.get(f"{API}/setWebhook", params={"url": base+"/webhook"})
+    app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 10000)))
