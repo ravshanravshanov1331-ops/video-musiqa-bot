@@ -24,9 +24,9 @@ def subscribed(uid):
         return False
 
 def ask_sub(chat):
-    send(chat, "Botdan foydalanish uchun kanalimizga obuna boʻling 👇", [
-        [{"text":"📢 Kanalga obuna boʻlish","url":"https://t.me/quloqqa_yoqimli"}],
-        [{"text":"✅ Obuna boʻldim","callback_data":"check"}]])
+    send(chat, "Botdan foydalanish uchun kanalimizga obuna boling", [
+        [{"text":"Kanalga obuna bolish","url":"https://t.me/quloqqa_yoqimli"}],
+        [{"text":"Obuna boldim","callback_data":"check"}]])
 
 def insta_media(url):
     r = requests.get("https://api.interapi.dev/api/v1/instagram",
@@ -61,7 +61,7 @@ def pick_video(d, quality):
     return (ok[-1] if ok else vids[0])[1]
 
 def download(chat, url, kind, quality=1080):
-    send(chat, "⏳ Yuklanmoqda, kuting...")
+    send(chat, "Yuklanmoqda, kuting...")
     for f in glob.glob("/tmp/media.*"):
         os.remove(f)
     try:
@@ -89,7 +89,7 @@ def download(chat, url, kind, quality=1080):
                 "no_warnings":True,
                 "ffmpeg_location": imageio_ffmpeg.get_ffmpeg_exe(),
                 "http_headers": UA,
-                "format":f"bestvideo[height<={quality}]+bestaudio/best[height<={quality}]/best"}
+                "format":f"bestvideo[height<={quality}]+bestaudio/best"}
             with yt_dlp.YoutubeDL(opts) as ydl:
                 ydl.download([url])
         if kind == "mp3" and os.path.exists("/tmp/media.mp4"):
@@ -102,7 +102,7 @@ def download(chat, url, kind, quality=1080):
             raise Exception("Fayl topilmadi")
         path = files[0]
         if os.path.getsize(path) > 49*1024*1024:
-            send(chat, "❌ Video juda katta. 360p ni tanlab koʻring.")
+            send(chat, "Video juda katta. 360p ni tanlab koring.")
             return
         method = "sendAudio" if kind=="mp3" else "sendVideo"
         field = "audio" if kind=="mp3" else "video"
@@ -111,7 +111,7 @@ def download(chat, url, kind, quality=1080):
                 data={"chat_id": chat}, files={field: f})
     except Exception as e:
         print("XATO:", e, flush=True)
-        send(chat, "❌ Yuklab boʻlmadi. Havolani tekshirib qayta yuboring.")
+        send(chat, "Yuklab bolmadi. Havolani tekshirib qayta yuboring.")
 
 @app.route("/", methods=["GET"])
 def home():
@@ -127,15 +127,15 @@ def webhook():
         if not subscribed(m["from"]["id"]):
             ask_sub(chat)
         elif text.startswith("/start"):
-            send(chat, "Assalomu alaykum! 👋\nInstagram video yoki rasm havolasini yuboring.")
+            send(chat, "Assalomu alaykum! Instagram video yoki rasm havolasini yuboring.")
         elif "http" in text:
             links[chat] = re.search(r"https?://\S+", text).group()
-            send(chat, "Qaysi biri kerak? 👇", [[
-                {"text":"🎬 Video","callback_data":"video"},
-                {"text":"🎵 MP3 musiqa","callback_data":"mp3"},
-                {"text":"🖼 Rasm","callback_data":"photo"}]])
+            send(chat, "Qaysi biri kerak?", [[
+                {"text":"Video","callback_data":"video"},
+                {"text":"MP3 musiqa","callback_data":"mp3"},
+                {"text":"Rasm","callback_data":"photo"}]])
         else:
-            send(chat, "Video havolasini yuboring 📎")
+            send(chat, "Video havolasini yuboring")
     if "callback_query" in u:
         q = u["callback_query"]
         chat = q["message"]["chat"]["id"]
@@ -144,17 +144,30 @@ def webhook():
             json={"callback_query_id": q["id"]})
         if data == "check":
             if subscribed(q["from"]["id"]):
-                send(chat, "✅ Rahmat! Endi havola yuboring.")
+                send(chat, "Rahmat! Endi havola yuboring.")
             else:
                 ask_sub(chat)
         elif not subscribed(q["from"]["id"]):
             ask_sub(chat)
         elif data == "video":
-            send(chat, "Sifatni tanlang 👇", [[
+            send(chat, "Sifatni tanlang", [[
                 {"text":"360p","callback_data":"q360"},
                 {"text":"720p","callback_data":"q720"},
                 {"text":"1080p","callback_data":"q1080"}]])
         else:
             url = links.get(chat)
             if not url:
-                send(chat, "Avval havola yuboring 📎
+                send(chat, "Avval havola yuboring")
+            elif data.startswith("q"):
+                threading.Thread(target=download,
+                    args=(chat, url, "video", int(data[1:]))).start()
+            else:
+                threading.Thread(target=download,
+                    args=(chat, url, data)).start()
+    return "ok"
+
+if __name__ == "__main__":
+    base = os.environ.get("RENDER_EXTERNAL_URL")
+    if base:
+        requests.get(f"{API}/setWebhook", params={"url": base+"/webhook"})
+    app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 10000)))
