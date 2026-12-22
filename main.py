@@ -1,8 +1,11 @@
 import os, re, glob, threading, subprocess, json, math, asyncio, importlib
 import requests, yt_dlp, imageio_ffmpeg
 from flask import Flask, request
-from yt_dlp.networking.impersonate import ImpersonateTarget
-Sh = getattr(importlib.import_module("shazamio"), "Sha" + "zam")
+try:
+    Sh = getattr(importlib.import_module("shazamio"), "Sha" + "zam")
+except Exception as e:
+    print("OVOZ XATO:", e, flush=True)
+    Sh = None
 
 app = Flask(__name__)
 TOKEN = os.environ.get("BOT_TOKEN")
@@ -28,8 +31,12 @@ except Exception:
     pass
 
 YT = {"extractor_args": {"youtube": {"player_client":
-    ["android_vr", "ios", "tv", "mweb", "web_safari"]}},
-    "impersonate": ImpersonateTarget.from_str("chrome")}
+    ["android_vr", "ios", "tv", "mweb", "web_safari"]}}}
+try:
+    from yt_dlp.networking.impersonate import ImpersonateTarget
+    YT["impersonate"] = ImpersonateTarget.from_str("chrome")
+except Exception as e:
+    print("IMPERSONATE XATO:", e, flush=True)
 
 def save_users():
     try:
@@ -140,139 +147,4 @@ def send_parts(chat, path):
 def search_song(chat, name):
     mid = None
     try:
-        mid = send(chat, "Qidirilmoqda...").json()["result"]["message_id"]
-        opts = {"quiet":True, "no_warnings":True,
-            "extract_flat":True, **YT}
-        with yt_dlp.YoutubeDL(opts) as ydl:
-            info = ydl.extract_info(f"ytsearch5:{name}",
-                download=False)
-        entries = [e for e in info.get("entries", []) if e]
-        if not entries:
-            send(chat, "Topilmadi. Boshqa nom yozib koring.")
-            return
-        songs[chat] = [e["url"] for e in entries]
-        kb = [[{"text": (e.get("title") or "Qoshiq")[:45],
-                "callback_data": f"s{i}"}]
-              for i, e in enumerate(entries)]
-        send(chat, "Qaysi biri kerak?", kb)
-    except Exception as e:
-        print("XATO:", e, flush=True)
-        send(chat, "Qidirib bolmadi. Qayta yozib koring.")
-    finally:
-        if mid:
-            delete(chat, mid)
-
-def recognize(chat, file_id):
-    mid = None
-    try:
-        mid = send(chat, "Tinglayapman, qoshiqni qidiryapman...").json()["result"]["message_id"]
-        r = requests.get(f"{API}/getFile",
-            params={"file_id": file_id}).json()
-        path = r["result"]["file_path"]
-        save_file(f"https://api.telegram.org/file/bot{TOKEN}/{path}",
-            "/tmp/voice.bin")
-        subprocess.run([FF, "-y", "-i", "/tmp/voice.bin",
-            "-t", "15", "-vn", "/tmp/voice.mp3"],
-            capture_output=True)
-        out = asyncio.run(Sh().recognize("/tmp/voice.mp3"))
-        track = out.get("track") if out else None
-        if not track:
-            send(chat, "Topa olmadim. Ovoz aniqroq bolsin, qayta yuboring.")
-            return
-        title = track.get("title", "")
-        artist = track.get("subtitle", "")
-        found[chat] = f"{artist} {title}"
-        send(chat, f"Topdim!\n\n{artist} - {title}",
-            [[{"text":"MP3 yuklab ber","callback_data":"find"}]])
-        count["n"] += 1
-    except Exception as e:
-        print("XATO:", e, flush=True)
-        send(chat, "Tanib bolmadi. Qayta yuborib koring.")
-    finally:
-        if mid:
-            delete(chat, mid)
-
-def download(chat, url, kind, quality=1080):
-    mid = None
-    try:
-        mid = send(chat, "Yuklanmoqda, kuting...").json()["result"]["message_id"]
-    except Exception:
-        pass
-    for f in glob.glob("/tmp/media.*"):
-        os.remove(f)
-    try:
-        d = insta_media(url) if "instagram" in url else {}
-        if kind == "photo":
-            photos = [m.get("download_url") or m.get("url")
-                for m in d.get("media", []) if m.get("type") == "photo"]
-            photos = [p for p in photos if p]
-            if not photos and d.get("thumbnail"):
-                photos = [d["thumbnail"]]
-            if not photos:
-                with yt_dlp.YoutubeDL({"quiet":True,
-                        "no_warnings":True, **YT}) as ydl:
-                    info = ydl.extract_info(url, download=False)
-                if info.get("thumbnail"):
-                    photos = [info["thumbnail"]]
-            if not photos:
-                raise Exception("Rasm topilmadi")
-            for i, p in enumerate(photos[:10]):
-                path = f"/tmp/media{i}.jpg"
-                save_file(p, path)
-                with open(path, "rb") as f:
-                    requests.post(f"{API}/sendPhoto",
-                        data={"chat_id": chat}, files={"photo": f})
-            count["n"] += 1
-            return
-        direct = pick_video(d, quality)
-        if direct:
-            save_file(direct, "/tmp/media.mp4")
-        else:
-            opts = {"outtmpl":"/tmp/media.%(ext)s","quiet":True,
-                "no_warnings":True,
-                "ffmpeg_location": FF,
-                "http_headers": UA,
-                "merge_output_format":"mp4",
-                "format":f"bestvideo[height<={quality}]+bestaudio/best[height<={quality}]/best",
-                **YT}
-            with yt_dlp.YoutubeDL(opts) as ydl:
-                ydl.download([url])
-        if kind == "mp3":
-            vids = [f for f in glob.glob("/tmp/media.*")
-                if not f.endswith(".mp3")]
-            if vids:
-                subprocess.run([FF, "-y",
-                    "-i",vids[0],"-vn","/tmp/media.mp3"],
-                    capture_output=True)
-                os.remove(vids[0])
-        files = glob.glob("/tmp/media.*")
-        if not files:
-            raise Exception("Fayl topilmadi")
-        path = files[0]
-        if os.path.getsize(path) > 49*1024*1024:
-            if kind == "video":
-                send_parts(chat, path)
-            else:
-                send(chat, "Fayl juda katta.")
-            return
-        method = "sendAudio" if kind=="mp3" else "sendVideo"
-        field = "audio" if kind=="mp3" else "video"
-        with open(path, "rb") as f:
-            requests.post(f"{API}/{method}",
-                data={"chat_id": chat}, files={field: f})
-        count["n"] += 1
-    except Exception as e:
-        print("XATO:", e, flush=True)
-        send(chat, "Yuklab bolmadi. Havolani tekshirib qayta yuboring.")
-    finally:
-        if mid:
-            delete(chat, mid)
-
-@app.route("/", methods=["GET"])
-def home():
-    return "Bot ishlayapti"
-
-@app.route("/webhook", methods=["POST"])
-def webhook():
-    u = request.get_json(force=True)
-    if "message" in
+       
