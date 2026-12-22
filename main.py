@@ -96,6 +96,12 @@ def download(chat, url, kind, quality=1080):
             if not photos and d.get("thumbnail"):
                 photos = [d["thumbnail"]]
             if not photos:
+                with yt_dlp.YoutubeDL({"quiet":True,
+                        "no_warnings":True}) as ydl:
+                    info = ydl.extract_info(url, download=False)
+                if info.get("thumbnail"):
+                    photos = [info["thumbnail"]]
+            if not photos:
                 raise Exception("Rasm topilmadi")
             for i, p in enumerate(photos[:10]):
                 path = f"/tmp/media{i}.jpg"
@@ -113,14 +119,18 @@ def download(chat, url, kind, quality=1080):
                 "no_warnings":True,
                 "ffmpeg_location": imageio_ffmpeg.get_ffmpeg_exe(),
                 "http_headers": UA,
-                "format":f"bestvideo[height<={quality}]+bestaudio/best"}
+                "merge_output_format":"mp4",
+                "format":f"bestvideo[height<={quality}]+bestaudio/best[height<={quality}]/best"}
             with yt_dlp.YoutubeDL(opts) as ydl:
                 ydl.download([url])
-        if kind == "mp3" and os.path.exists("/tmp/media.mp4"):
-            subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), "-y",
-                "-i","/tmp/media.mp4","-vn","/tmp/media.mp3"],
-                capture_output=True)
-            os.remove("/tmp/media.mp4")
+        if kind == "mp3":
+            vids = [f for f in glob.glob("/tmp/media.*")
+                if not f.endswith(".mp3")]
+            if vids:
+                subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), "-y",
+                    "-i",vids[0],"-vn","/tmp/media.mp3"],
+                    capture_output=True)
+                os.remove(vids[0])
         files = glob.glob("/tmp/media.*")
         if not files:
             raise Exception("Fayl topilmadi")
@@ -160,7 +170,7 @@ def webhook():
         elif not subscribed(uid):
             ask_sub(chat)
         elif text.startswith("/start"):
-            send(chat, "Assalomu alaykum! Instagram video yoki rasm havolasini yuboring.")
+            send(chat, "Assalomu alaykum! Havola yuboring, video yuklab beraman.\n\nInstagram, TikTok, YouTube, Facebook, X, Pinterest, Reddit, VK")
         elif "http" in text:
             links[chat] = re.search(r"https?://\S+", text).group()
             send(chat, "Qaysi biri kerak?", [[
