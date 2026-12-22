@@ -36,16 +36,19 @@ def reel_code(url):
 
 def insta_direct(code):
     try:
-        r = requests.get(f"{IG}/reel/{code}/embed/", headers=UA, timeout=20)
-        html = r.text.replace("\\u0026", "&").replace("\\/", "/")
-        m = re.search(r'"video_url":"([^"]+)"', html)
-        if m:
-            return m.group(1)
-        m = re.search(r'https://[^"\']+\.mp4[^"\']*', html)
-        if m:
-            return m.group(0)
+        r = requests.get("https://api.interapi.dev/api/v1/" + "insta" + "gram",
+                         params={"url": f"{IG}/reel/{code}/"}, timeout=60)
+        print("API JAVOB:", r.status_code, r.text[:300], flush=True)
+        d = r.json()
+        if d.get("video_hd_url"):
+            return d["video_hd_url"]
+        if d.get("video_url"):
+            return d["video_url"]
+        for m in d.get("media", []):
+            if m.get("type") == "video":
+                return m.get("download_url") or m.get("url")
     except Exception as e:
-        print("EMBED XATO:", e, flush=True)
+        print("API XATO:", e, flush=True)
     try:
         r = requests.get(f"{KK}/reel/{code}/", headers=UA, timeout=30)
         if "video" in r.headers.get("Content-Type", ""):
