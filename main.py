@@ -37,7 +37,7 @@ def reel_code(url):
 def insta_direct(code):
     try:
         r = requests.get("https://api.interapi.dev/api/v1/" + "insta" + "gram",
-                         params={"url": f"{IG}/reel/{code}/"}, timeout=60)
+                                             params={"url": f"{IG}/reel/{code}/", "api": os.environ.get("INTERAPI_KEY", "")}, timeout=60)
         print("API JAVOB:", r.status_code, r.text[:300], flush=True)
         d = r.json()
         if d.get("video_hd_url"):
